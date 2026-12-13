@@ -5,14 +5,19 @@ Panelde: FactoryAPI.configure({baseUrl: 'http://localhost:8000/api'})
 Başlat/durdur istekleri MQTT üzerinden simülasyon kontrol programına
 (backend/sim_agent.py) iletilir; ayrıntılar backend/sim_protocol.py içinde.
 """
+import csv
+import io
+import json
 import os
 from datetime import datetime
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from backend import scenarios
+from backend.alerts.mapping import ai_score
 from backend.panel_repository import (POINT_ALERT_TYPES, PanelRepository, STATUS_MAP, counter_delta,
                                       marks_point, stopped_seconds)
 from backend.panel_schemas import Comparison, PanelAlert, Run, SeriesPoint, Snapshot
@@ -197,11 +202,59 @@ def snapshot(run_id: str, repo=Depends(get_panel_repository)):
             "lastDataAt": row.get("ts"),
             "ai": {
                 "result": "anomaly" if anomaly else "normal",
-                "score": None,  # yapay zekâ skoru veritabanına yazmıyor
+                # Skor yalnızca açık bir güç anomalisi uyarısında bulunur (uyarı açıklamasında)
+                "score": ai_score(anomaly["description"]) if anomaly else None,
                 "analyzedAt": anomaly["startedAt"] if anomaly else None,
             },
         })
     return {**run, "machines": machines}
+
+
+EXPORT_COLUMNS = ["baslangic_saniye", "bitis_saniye", "olcum_suresi_saniye", "makine_id", "makine_adi",
+                  "faz", "durum", "guc_kw", "toplam_enerji_kwh", "tamamlanan_parca", "calisma_saniye",
+                  "bosta_saniye", "ariza_etiketi", "sequence_no", "kayit_zamani"]
+
+
+def _csv_lines(rows):
+    """Simülasyon CSV'leriyle aynı biçim: ';' ayraçlı, Excel'in Türkçe karakterleri tanıması için BOM'lu."""
+    buffer = io.StringIO()
+    writer = csv.DictWriter(buffer, fieldnames=EXPORT_COLUMNS, delimiter=";", lineterminator="\n")
+    writer.writeheader()
+    yield "\ufeff" + buffer.getvalue()
+    for row in rows:
+        buffer.seek(0)
+        buffer.truncate()
+        writer.writerow(row)
+        yield buffer.getvalue()
+
+
+def _json_lines(rows):
+    yield "["
+    for i, row in enumerate(rows):
+        yield ("," if i else "") + json.dumps(row, ensure_ascii=False)
+    yield "]"
+
+
+@router.get("/runs/{run_id}/export")
+def export_run(run_id: str,
+               format: str = Query("csv", pattern="^(csv|json)$"),
+               machineId: Optional[str] = None,
+               repo=Depends(get_panel_repository)):
+    """
+    Çalışmanın ölçümlerini CSV ya da JSON dosyası olarak indirir.
+    CSV, simülasyon CSV'leriyle aynı sütunları taşır; publisher --csv ile tekrar oynatılabilir.
+    """
+    run = _run_or_404(repo, run_id)
+    machine_id = int(_machine_or_404(repo, machineId)["id"]) if machineId else None
+    rows = repo.export_rows(int(run["runId"]), machine_id)
+    suffix = f"_{machineId}" if machineId else ""
+    filename = f"calisma_{run['runId']}{suffix}.{format}"
+    if format == "csv":
+        body, media = _csv_lines(rows), "text/csv; charset=utf-8"
+    else:
+        body, media = _json_lines(rows), "application/json"
+    return StreamingResponse(body, media_type=media,
+                             headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
 
 @router.get("/runs/{run_id}/machines/{machine_id}/series", response_model=List[SeriesPoint])

@@ -133,7 +133,8 @@ def run():
         m1, m2 = machines[0]["id"], machines[1]["id"]
         cur.execute("INSERT INTO alerts (machine_id, alert_type, severity, message, created_at) "
                     "VALUES (%s, 'guc_anomalisi', 'warning', %s, %s)",
-                    (m1, f"AI|test-1|Sim={SIM_CODE} | Güç tüketimi normal aralığın dışında.",
+                    (m1, f"AI|test-1|Sim={SIM_CODE} | Güç tüketimi normal aralığın dışında. "
+                     "(anomali skoru 0.78, eşik 0.72)",
                      start + timedelta(seconds=5)))
         alert_ids.append(cur.lastrowid)
         cur.execute("INSERT INTO alerts (machine_id, alert_type, severity, message, created_at, "
@@ -171,8 +172,39 @@ def test_snapshot(run):
     assert m1["energyKwh"] == pytest.approx(10 * 20 / 3600, abs=1e-6)
     assert m1["stoppedSeconds"] == 0.0
     assert m1["ai"]["result"] == "anomaly"        # açık yapay zekâ uyarısı var
+    assert m1["ai"]["score"] == 0.78              # uyarıdaki 0-1 Isolation Forest skoru
     m2 = next(m for m in snap["machines"] if m["id"] == run["m2"])
     assert m2["ai"]["result"] == "normal"
+    assert m2["ai"]["score"] is None
+
+
+@db
+def test_export_csv(run):
+    r = client.get(f"/api/runs/{run['id']}/export")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/csv")
+    assert f'calisma_{run["id"]}.csv' in r.headers["content-disposition"]
+    lines = r.content.decode("utf-8-sig").strip().split("\n")
+    header = lines[0].split(";")
+    # Simülasyon CSV'leriyle aynı sütunlar + sıra numarası ve kayıt zamanı
+    assert header[:13] == ["baslangic_saniye", "bitis_saniye", "olcum_suresi_saniye", "makine_id",
+                           "makine_adi", "faz", "durum", "guc_kw", "toplam_enerji_kwh",
+                           "tamamlanan_parca", "calisma_saniye", "bosta_saniye", "ariza_etiketi"]
+    assert header[13:] == ["sequence_no", "kayit_zamani"]
+    assert len(lines) == 1 + 3 * 20                # üç makine x 20 ölçüm
+    first = dict(zip(header, lines[1].split(";")))
+    assert first["makine_id"] == "M1" and first["bitis_saniye"] == "1.0" and first["guc_kw"] == "10.0"
+
+
+@db
+def test_export_json_and_machine_filter(run):
+    r = client.get(f"/api/runs/{run['id']}/export?format=json&machineId={run['m2']}")
+    assert r.status_code == 200
+    rows = r.json()
+    assert len(rows) == 20 and {row["makine_id"] for row in rows} == {"M2"}
+    assert rows[-1]["tamamlanan_parca"] == 1
+    assert client.get(f"/api/runs/{run['id']}/export?format=xml").status_code == 422
+    assert client.get("/api/runs/999999/export").status_code == 404
 
 
 @db
@@ -211,7 +243,7 @@ def test_alerts_mapping(run):
     by_id = {a["id"]: a for a in alerts}
     ai = by_id[run["ai_alert"]]
     assert ai["type"] == "ai_anomaly" and ai["source"] == "ai" and ai["status"] == "active"
-    assert ai["description"] == "Güç tüketimi normal aralığın dışında."
+    assert ai["description"] == "Güç tüketimi normal aralığın dışında. (anomali skoru 0.78, eşik 0.72)"
     assert ai["elapsedSeconds"] == 5.0
     rule = by_id[run["rule_alert"]]
     assert rule["type"] == "power_limit" and rule["source"] == "rule" and rule["status"] == "closed"
