@@ -67,7 +67,8 @@ Notlar:
 - "Çalışma" (run) = `simulations` tablosundaki bir simülasyon.
 - Çalışma durumu: `ended_at` doluysa `user_stopped` (bu alanı yalnızca kullanıcı durdurması doldurur); kontrol programı yürütüyorsa `running`; kontrol programı bittiğini bildirdiyse `completed` ya da `error`. Terminalden başlatılan çalışmalarda 30 saniyedir ölçüm gelmiyorsa `completed`.
 - Uyarı türleri: `makine_durdu → unexpected_stop`, `veri_yok → no_data`, `uzun_bosta → long_idle`, `yuksek_guc → power_limit`, `yuksek_enerji_parca → energy_per_part_limit`; yapay zekâdan `guc_anomalisi` ve `yavas_uretim → ai_anomaly`, `uzun_bosta → long_idle`. `source` alanı `rule` ya da `ai`.
-- Yapay zekâ uyarılarını `ai/canli_analiz.py` yazar (mesajı `AI|` ile başlar); backend uyarı motoru bunlara dokunmaz.
+- Yapay zekâ uyarılarını `ai/canli_analiz.py` yazar (mesajı `AI|` ile başlar); backend uyarı motoru bunlara dokunmaz. Bir çalışmadan 10 saniye veri gelmezse (çalışma durdurulduğunda ya da bittiğinde) yapay zekâ o çalışmanın açık uyarılarını kendisi kapatır.
+- Çalışma devam etmiyorsa (`completed`, `user_stopped`, `error`) snapshot'taki makine durumu `stopped` döner.
 - Yapay zekâ skoru veritabanına yazılmadığı için `ai.score` şimdilik `null`.
 - `/api/alerts` için `runId` verilirse `from`/`to` simülasyon saniyesidir, verilmezse ISO 8601 tarihtir.
 
@@ -101,7 +102,7 @@ Panelden ya da `/docs` sayfasından `POST /api/runs` ile başlatılır; publishe
 | `kayit_normal` | Kayıtlı veri (normal) | `normal_veriler.csv` gerçek zamanlı |
 | `kayit_arizali` | Kayıtlı veri (arızalı) | `test_veriler.csv` gerçek zamanlı |
 
-`scenarioId` olarak paneldeki ad da gönderilebilir. Paneldeki "Uzun boşta bekleme" senaryosunu simülasyon henüz üretemediği için 422 döner (simülasyona bir bekleme komutu eklenmesi gerekir).
+`scenarioId` olarak paneldeki ad da gönderilebilir. "Uzun boşta bekleme" senaryosunu simülasyon henüz üretemediği için `/api/scenarios` listesinde yoktur; bu adla istenirse 422 döner (simülasyona bir bekleme komutu eklenmesi gerekir).
 
 ## Uyarı kuralları
 

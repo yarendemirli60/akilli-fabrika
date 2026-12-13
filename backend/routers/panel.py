@@ -177,10 +177,15 @@ def snapshot(run_id: str, repo=Depends(get_panel_repository)):
         row = repo.latest_in_run(int(run["runId"]), m["id"]) or {}
         delta = counter_delta(None, row) if row else {}
         anomaly = next((a for a in open_ai if a["machineId"] == str(m["id"])), None)
+        status = STATUS_MAP.get(row.get("status"), row.get("status"))
+        if run["status"] != "running" and status is not None:
+            # Çalışma bittiyse makineler artık çalışmıyor; son ölçümün durumu
+            # ("çalışıyor") gösterilirse panel durmuş çalışmada 3/3 çalışan makine gösterir.
+            status = "stopped"
         machines.append({
             "id": str(m["id"]),
             "name": m["name"],
-            "status": STATUS_MAP.get(row.get("status"), row.get("status")),
+            "status": status,
             "phase": row.get("phase"),
             "powerKw": row.get("power_kw"),
             "energyKwh": delta.get("energyKwh"),
