@@ -7,7 +7,7 @@ Veritabanından ve API'den bağımsız oldukları için tek başına test edileb
 Kurallar: makine_durdu, veri_yok, yuksek_guc, uzun_bosta, yuksek_enerji_parca
 """
 from datetime import datetime
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from backend import config
 from backend.schemas import Alert, Machine, Measurement
@@ -92,18 +92,36 @@ def check_long_idle(machine: Machine, measurements: List[Measurement]) -> Option
     return None
 
 
-def check_energy_per_part(machine: Machine, energy_per_part_kwh: Optional[float]) -> Optional[Alert]:
-    """Parça başı enerji (analyses.energy_per_part_kwh) sınırı aşarsa uyarı verir."""
-    limit = config.ENERGY_PER_PART_LIMIT_KWH.get(machine.machine_code)
-    if energy_per_part_kwh is None or limit is None:
+def last_part_energy_kwh(energy_at_part: Dict[int, float]) -> Optional[float]:
+    """
+    Son tamamlanan parçanın enerjisini bulur.
+
+    energy_at_part: {parça sayısı k: k. parçanın tamamlandığı andaki toplam enerji}
+    Son parçanın enerjisi = E(k) - E(k-1). İlk parçada E(0) çalışmanın başıdır (0 kWh).
+    Henüz parça tamamlanmadıysa None döner.
+    """
+    done = [k for k in energy_at_part if k >= 1]
+    if not done:
         return None
+    k = max(done)
+    previous = 0.0 if k == 1 else energy_at_part.get(k - 1)
+    if previous is None:
+        return None  # önceki parçanın kaydı yok (ör. veri sonradan gelmeye başladı)
+    return energy_at_part[k] - previous
+
+
+def check_energy_per_part(machine: Machine, energy_per_part_kwh: Optional[float]) -> Optional[Alert]:
+    """Son tamamlanan parçanın enerjisi makineye özel sınırı aşarsa uyarı verir."""
+    if energy_per_part_kwh is None or machine.machine_code not in config.MACHINE_CONSTANTS:
+        return None
+    limit = config.energy_per_part_limit_kwh(machine.machine_code)
     if energy_per_part_kwh > limit:
         return Alert(
             machine_id=machine.id,
             alert_type="yuksek_enerji_parca",
             severity="warning",
-            message=(f"{machine.name}: parça başı enerji {energy_per_part_kwh:.2f} kWh, "
-                     f"sınır {limit:.2f} kWh."),
+            message=(f"{machine.name}: son parçanın enerjisi {energy_per_part_kwh:.3f} kWh, "
+                     f"sınır {limit:.3f} kWh."),
         )
     return None
 
@@ -131,5 +149,6 @@ RULE_DEFINITIONS = [
     {"alert_type": "uzun_bosta", "severity": "info",
      "condition": f"{config.LONG_IDLE_S:.0f} saniyeden uzun kesintisiz boşta kalma"},
     {"alert_type": "yuksek_enerji_parca", "severity": "warning",
-     "condition": "Parça başı enerji makineye özel sınırı aşarsa"},
+     "condition": (f"Son tamamlanan parçanın enerjisi > beklenen parça enerjisi "
+                   f"* {1 + config.ENERGY_PER_PART_TOLERANCE:.2f}")},
 ]

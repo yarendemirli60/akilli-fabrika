@@ -28,16 +28,40 @@ logger = logging.getLogger("uvicorn.error")
 RULE_WINDOW = 1500
 
 # Bu motorun kendisi değerlendirdiği için otomatik kapatabileceği uyarı türleri.
-# (yuksek_enerji_parca analiz sonuçlarına bağlı, burada değerlendirilmiyor)
-ENGINE_ALERT_TYPES = {"makine_durdu", "veri_yok", "yuksek_guc", "uzun_bosta"}
+ENGINE_ALERT_TYPES = {"makine_durdu", "veri_yok", "yuksek_guc", "uzun_bosta",
+                      "yuksek_enerji_parca"}
 
 
-def _can_resolve(alert_type: str, measurements) -> bool:
+def last_part_energy(repo, machine, measurements) -> Optional[float]:
+    """
+    Makinenin güncel çalışmasında son tamamlanan parçanın enerjisi (kWh).
+    Bir parça M1/M2'de ~6 dakika sürdüğü için kural penceresindeki ölçümler yetmez;
+    değer veritabanındaki parça tamamlanma anlarından hesaplanır.
+    """
+    lookup = getattr(repo, "energy_at_parts", None)
+    if not measurements or lookup is None:
+        return None
+    return rules.last_part_energy_kwh(lookup(machine.id, measurements[-1].simulation_id))
+
+
+def evaluate_machine(machine, measurements, now, part_energy: Optional[float]) -> List:
+    """Ölçüm kurallarını ve parça başı enerji kuralını birlikte çalıştırır."""
+    alerts = rules.evaluate_all(machine, measurements, now)
+    energy_alert = rules.check_energy_per_part(machine, part_energy)
+    if energy_alert is not None:
+        alerts.append(energy_alert)
+    return alerts
+
+
+def _can_resolve(alert_type: str, measurements, part_energy_known: bool = True) -> bool:
     """
     Yüksek güç uyarısı sadece makine kesim yaparken kapatılabilir.
     Makine boştayken güç zaten düşük olduğu için takımın düzelip
     düzelmediği anlaşılamaz; bu durumda uyarı açık kalır.
+    Parça başı enerji uyarısı da ancak yeni bir parçanın enerjisi bilindiğinde kapanır.
     """
+    if alert_type == "yuksek_enerji_parca":
+        return part_energy_known
     if alert_type == "yuksek_guc":
         # Ortalamaya giren ölçümlerin hepsi kesim sırasında olmalı; aksi halde fazlar arası
         # geçişte boşta değerleri ortalamayı düşürür ve uyarı yanlışlıkla kapanır.
@@ -64,8 +88,10 @@ def sync_machine(repo, machine) -> Dict:
     # Duruma göre bastırma (ISA-18.2): çalışma bittiyse veri gelmemesi beklenen bir durumdur;
     # kurallar çalıştırılmaz ve açık kural uyarıları kapatılır.
     ended = _run_has_ended(repo, measurements)
+    part_energy = None if ended else last_part_energy(repo, machine, measurements)
     current = {} if ended else {
-        a.alert_type: a for a in rules.evaluate_all(machine, measurements, repo.now())}
+        a.alert_type: a for a in evaluate_machine(machine, measurements, repo.now(), part_energy)}
+    part_energy_known = part_energy is not None
     # Yapay zekânın (ai/canli_analiz.py) açtığı uyarılara dokunulmaz; onları kendisi yönetiyor
     open_alerts = {a.alert_type: a for a in repo.get_open_alerts(machine.id)
                    if not is_ai_alert(a.message)}
@@ -78,7 +104,7 @@ def sync_machine(repo, machine) -> Dict:
 
     for alert_type, record in open_alerts.items():
         if (alert_type in ENGINE_ALERT_TYPES and alert_type not in current
-                and (ended or _can_resolve(alert_type, measurements))):
+                and (ended or _can_resolve(alert_type, measurements, part_energy_known))):
             repo.resolve_alert(record.id)
             resolved.append(alert_type)
 

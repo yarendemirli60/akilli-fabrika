@@ -79,7 +79,11 @@ def marks_point(alert_type: str, bucket_working: bool) -> bool:
     Grafik noktası bu uyarıyla işaretlensin mi?
     Güç sınırı (kural) uyarısı arıza boyunca açık kalır, ama yalnızca kesim
     sırasındaki noktalar işaretlenir; boşta fazındaki düşük güç noktaları anomali değildir.
+    Parça başı enerji uyarısı tek bir ölçüme değil bütün parçaya ait olduğu için
+    güç grafiğinde nokta işaretlemez.
     """
+    if alert_type == "energy_per_part_limit":
+        return False
     return alert_type != "power_limit" or bucket_working
 
 

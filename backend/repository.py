@@ -13,7 +13,7 @@ Hangisinin kullanılacağı .env içindeki DATA_SOURCE ile seçiliyor:
 """
 import os
 from datetime import datetime
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from backend import sample_data
 from backend.database import get_cursor
@@ -91,6 +91,24 @@ class MySQLRepository:
         return (finished.get("simulation_code") == row["simulation_code"]
                 and control.running_code() != row["simulation_code"])
 
+    def energy_at_parts(self, machine_id: int, simulation_id: int) -> Dict[int, float]:
+        """
+        Son iki parça sayısı için, parçanın tamamlandığı andaki toplam enerji.
+        Enerji sayacı yalnızca artar; k. parçanın tamamlandığı an, completed_parts = k
+        olan ilk ölçümdür, yani bu ölçümlerdeki en küçük enerji değeridir.
+        """
+        with get_cursor() as cur:
+            cur.execute(
+                "SELECT completed_parts AS k, MIN(energy_kwh) AS e FROM measurements "
+                "WHERE machine_id = %s AND simulation_id = %s AND completed_parts >= ("
+                "  SELECT MAX(completed_parts) - 1 FROM measurements "
+                "  WHERE machine_id = %s AND simulation_id = %s) "
+                "GROUP BY completed_parts",
+                (machine_id, simulation_id, machine_id, simulation_id))
+            rows = cur.fetchall()
+        return {int(r["k"]): float(r["e"]) for r in rows
+                if r["k"] is not None and r["e"] is not None}
+
     # ---- Uyarılar ----
 
     def list_alerts(self, machine_id: Optional[int] = None, active: Optional[bool] = None,
@@ -156,6 +174,15 @@ class SampleRepository:
 
     def get_latest_measurement(self, machine_id: int) -> Optional[Measurement]:
         return sample_data.get_latest_measurement(machine_id)
+
+    def energy_at_parts(self, machine_id: int, simulation_id: int) -> Dict[int, float]:
+        result: Dict[int, float] = {}
+        for m in self.get_measurements(machine_id=machine_id, limit=5000,
+                                       simulation_id=simulation_id):
+            if m.completed_parts is None or m.energy_kwh is None:
+                continue
+            result[m.completed_parts] = min(result.get(m.completed_parts, m.energy_kwh), m.energy_kwh)
+        return result
 
     def now(self) -> datetime:
         # Örnek veri geçmiş bir tarihte; "şimdi"yi son ölçüm anı kabul ediyoruz

@@ -6,6 +6,7 @@ adım adım kontrol edilebiliyor.
 """
 from datetime import datetime, timedelta
 
+from backend import config
 from backend.alerts import engine
 from backend.schemas import AlertRecord, Machine, Measurement
 
@@ -97,8 +98,9 @@ def test_normal_operation_creates_no_alerts():
     assert repo.alerts == []
 
 
-def test_energy_alert_not_auto_resolved():
-    # Motorun değerlendirmediği uyarı türlerine dokunulmaz
+def test_energy_alert_not_resolved_without_part_energy():
+    # Parça enerjisi bilinmiyorsa (repository bunu sağlamıyor ya da henüz parça yok)
+    # açık enerji uyarısı kapatılmaz
     repo = FakeRepo()
     repo.set_power([19.2] * 10)
     repo.alerts.append(AlertRecord(id=1, machine_id=1, alert_type="yuksek_enerji_parca",
@@ -106,6 +108,49 @@ def test_energy_alert_not_auto_resolved():
     result = engine.run_once(repo)
     assert result[0]["resolved"] == []
     assert repo.alerts[0].resolved_at is None
+
+
+class PartRepo(FakeRepo):
+    """Parça tamamlanma anlarındaki enerjiyi de veren sahte repository."""
+    def __init__(self):
+        super().__init__()
+        self.parts = {}
+
+    def energy_at_parts(self, machine_id, simulation_id):
+        return self.parts
+
+
+def test_energy_alert_created_once_then_resolved():
+    repo = PartRepo()
+    repo.set_power([19.2] * 10)
+    limit = config.energy_per_part_limit_kwh("M1")
+
+    # Henüz parça yok: uyarı yok
+    assert engine.run_once(repo)[0]["created"] == []
+
+    # 1. parça normal (1.7155 kWh): uyarı yok
+    repo.parts = {0: 0.0, 1: 1.7155}
+    assert engine.run_once(repo)[0]["created"] == []
+
+    # 2. parça arızalı (1.995 kWh): uyarı oluşur, tekrar yazılmaz
+    repo.parts = {1: 1.7155, 2: 1.7155 + 1.995}
+    assert engine.run_once(repo)[0]["created"] == ["yuksek_enerji_parca"]
+    assert engine.run_once(repo)[0]["created"] == []
+    assert sum(a.alert_type == "yuksek_enerji_parca" for a in repo.alerts) == 1
+    assert f"{limit:.3f}" in repo.alerts[-1].message
+
+    # 3. parça normal: uyarı kapanır
+    repo.parts = {2: 3.7105, 3: 3.7105 + 1.7155}
+    assert engine.run_once(repo)[0]["resolved"] == ["yuksek_enerji_parca"]
+
+
+def test_energy_alert_closed_when_run_ended():
+    repo = PartRepo()
+    repo.set_power([19.2] * 10)
+    repo.parts = {1: 1.7155, 2: 1.7155 + 1.995}
+    engine.run_once(repo)
+    repo.simulation_ended = lambda simulation_id: True
+    assert engine.run_once(repo)[0]["resolved"] == ["yuksek_enerji_parca"]
 
 
 def test_high_power_stays_open_while_idle():
