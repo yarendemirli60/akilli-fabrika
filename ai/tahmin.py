@@ -27,6 +27,25 @@ class AnomaliTespit:
         # Her simülasyonun sayaçları ve uyarıları ayrı tutulur.
         self.oturumlar = {}
 
+    def oturumu_kapat(self, simulation_id, bitis_timestamp, neden):
+        """
+        Bir simülasyonun izlemesini bitirir ve açık uyarılarını kapanmış olarak döndürür.
+        Çalışma durdurulduğunda ya da veri kesildiğinde yeni ölçüm gelmeyeceği için
+        uyarılar normal yoldan kapanamaz; bu fonksiyon onları kapatır.
+        """
+        oturum = self.oturumlar.pop(str(simulation_id), None)
+        if oturum is None:
+            return []
+
+        kapananlar = []
+        for uyari in oturum["aktif"].values():
+            uyari = dict(uyari)
+            uyari["durum"] = "kapandi"
+            uyari["bitis_timestamp"] = bitis_timestamp
+            uyari["kapanma_nedeni"] = neden
+            kapananlar.append(uyari)
+        return kapananlar
+
     def aktif_uyarilar(self, simulation_id=None):
         sonuc = []
 
@@ -99,15 +118,19 @@ class AnomaliTespit:
                 ],
             }
 
-        # Eksik ölçüm varsa süre hesabını sessizce sürdürme.
+        # Eksik ölçüm varsa süre hesabı o makine için yeniden başlatılır:
+        # eksik süreyle devam etmek yanlış "yavaş üretim" / "uzun boşta" kararı verir,
+        # programı durdurmak ise bütün makinelerin izlenmesini keser.
+        eksik_olcum = 0
         if son_sira is not None and sira != son_sira + 1:
-            raise ValueError(
-                f"{makine}: Ölçüm sırası eksik. "
-                f"Beklenen: {son_sira + 1}, gelen: {sira}"
-            )
+            eksik_olcum = sira - son_sira - 1
+            oturum["sure_kontrol"].makineler.pop(makine, None)
+            oturum["guc_serileri"].pop(makine, None)
 
         guc_anomalisi = None
         anomali_skoru = None
+        if_skor = None
+        if_esik = None
 
         if durum != "stopped":
             kayit = self.modeller[anahtar]
@@ -124,6 +147,13 @@ class AnomaliTespit:
             guc_anomalisi = bool(skor < kayit["esik"])
             anomali_skoru = float(kayit["esik"] - skor)
 
+            # Isolation Forest'in 0-1 arası anomali skoru (Liu vd., 2008):
+            # s(x) = 2^(-E(h(x)) / c(n)). scikit-learn score_samples() bu skorun
+            # negatifini döndürür. 1'e yaklaştıkça ölçüm daha anormaldir.
+            # Olasılık değildir; karar eşiği de aynı ölçeğe çevrilir.
+            if_skor = -skor
+            if_esik = -float(kayit["esik"])
+
         sure_kontrol = oturum["sure_kontrol"]
         sure_bildirimleri = sure_kontrol.degerlendir(olcum)
         takip = sure_kontrol.makineler[makine]
@@ -135,16 +165,21 @@ class AnomaliTespit:
 
         if durum == "stopped":
             guc_serileri.pop(makine, None)
+            oturum.setdefault("seri_skorlari", {}).pop(makine, None)
         else:
             # Makinenin durumu veya modelin kararı değişirse seriyi sıfırla.
             onceki_durum, onceki_karar, adet = guc_serileri.get(
                 makine, (None, None, 0)
             )
+            seri_skorlari = oturum.setdefault("seri_skorlari", {})
             if onceki_durum != durum or onceki_karar != guc_anomalisi:
                 adet = 0
+                seri_skorlari.pop(makine, None)
 
             adet = min(adet + 1, GUC_UYARI_ARDISIK_OLCUM)
             guc_serileri[makine] = (durum, guc_anomalisi, adet)
+            # Uyarıyı açan ardışık ölçümlerin en yüksek skoru uyarıda gösterilir
+            seri_skorlari[makine] = max(seri_skorlari.get(makine, 0.0), if_skor)
 
             guc_uyarisi_aktif = (makine, "guc_anomalisi") in aktif
             if adet == GUC_UYARI_ARDISIK_OLCUM:
@@ -189,6 +224,10 @@ class AnomaliTespit:
                 "kapanma_nedeni": None,
             }
 
+            if tur == "guc_anomalisi":
+                uyari["anomali_skoru"] = oturum["seri_skorlari"].get(makine, if_skor)
+                uyari["skor_esigi"] = if_esik
+
             aktif[uyari_anahtari] = uyari
             acilanlar.append(dict(uyari))
 
@@ -229,6 +268,8 @@ class AnomaliTespit:
             "guc_degerlendirildi": durum != "stopped",
             "guc_anomalisi": guc_anomalisi,
             "anomali_skoru": anomali_skoru,
+            "if_skoru": if_skor,
+            "eksik_olcum": eksik_olcum,
             "acilan_uyarilar": acilanlar,
             "kapanan_uyarilar": kapananlar,
             "aktif_uyarilar": [

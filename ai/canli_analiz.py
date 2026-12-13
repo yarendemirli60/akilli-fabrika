@@ -1,7 +1,6 @@
 import json
 import os
 import queue
-import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -36,8 +35,11 @@ ACIKLAMALAR = {
     "yavas_uretim": "Parça üretimi için aktif süre sınırı aşıldı.",
 }
 
+# Bir simülasyondan bu kadar saniye ölçüm gelmezse çalışma bitmiş (ya da durdurulmuş)
+# sayılır ve o simülasyonun açık uyarıları kapatılır. Backend'deki veri_yok süresiyle aynı.
+VERI_ZAMAN_ASIMI_S = 10.0
+
 kuyruk = queue.Queue(maxsize=200000)
-hata_var = threading.Event()
 tespit = None
 
 
@@ -159,6 +161,12 @@ class UyariVeritabani:
                         continue
 
                     aciklama = ACIKLAMALAR[uyari["uyari_turu"]]
+                    if uyari.get("anomali_skoru") is not None:
+                        # Panel ve API skoru bu metinden okur (backend/alerts/mapping.py)
+                        aciklama += (
+                            f" (anomali skoru {uyari['anomali_skoru']:.2f}, "
+                            f"eşik {uyari['skor_esigi']:.2f})"
+                        )
                     mesaj = (
                         f"{isaret}"
                         f"Sim={uyari['simulation_id'][:50]} | "
@@ -252,9 +260,9 @@ def on_message(client, userdata, msg):
         kuyruk.put_nowait(olcum)
 
     except (ValueError, TypeError, KeyError, queue.Full) as hata:
-        print(f"[AI HATA] Mesaj işlenemedi: {hata}")
-        # Ölçüm atlayıp süre hesaplarına devam etme.
-        hata_var.set()
+        # Bozuk tek bir mesaj yüzünden bütün makinelerin izlenmesi durmasın.
+        # Sıra numarası atlanacağı için süre hesabı o makine için yeniden başlar (tahmin.py).
+        print(f"[AI HATA] Mesaj atlandı: {hata}")
 
 
 def veritabanina_yaz(db, sonuc):
@@ -266,6 +274,40 @@ def veritabanina_yaz(db, sonuc):
             db.geri_al()
             print(f"[AI DB] Kayıt bekliyor, tekrar denenecek: {hata}")
             time.sleep(2)
+
+
+def zaman_asimina_ugrayanlar(son_mesaj, simdi, sure=VERI_ZAMAN_ASIMI_S):
+    """Son ölçümünün üzerinden `sure` saniyeden fazla geçmiş simülasyonlar."""
+    return [sim_id for sim_id, zaman in son_mesaj.items() if simdi - zaman > sure]
+
+
+def biten_calismalari_kapat(db, son_mesaj):
+    """Verisi kesilen simülasyonların açık uyarılarını kapatır ve izlemesini bitirir."""
+    for sim_id in zaman_asimina_ugrayanlar(son_mesaj, time.monotonic()):
+        del son_mesaj[sim_id]
+        kapananlar = tespit.oturumu_kapat(
+            sim_id,
+            datetime.now().isoformat(timespec="milliseconds"),
+            "calisma_bitti_veya_veri_kesildi",
+        )
+
+        makineler = {}
+        for uyari in kapananlar:
+            makineler.setdefault(uyari["makine_id"], []).append(uyari)
+
+        for makine, uyarilar in makineler.items():
+            veritabanina_yaz(db, {
+                "makine_id": makine,
+                "acilan_uyarilar": [],
+                "kapanan_uyarilar": uyarilar,
+            })
+            for uyari in uyarilar:
+                print(
+                    f"[UYARI KAPANDI] {makine} | {uyari['uyari_turu']} | "
+                    f"{uyari['kapanma_nedeni']}"
+                )
+
+        print(f"[AI] {sim_id}: {VERI_ZAMAN_ASIMI_S:.0f} sn veri gelmedi, izleme bitti.")
 
 
 def main():
@@ -299,16 +341,32 @@ def main():
         print("[AI] Uyarılar mevcut MySQL'e kaydedilecek.")
         print("[AI] Durdurmak için Ctrl+C.")
 
-        while not hata_var.is_set():
+        son_mesaj = {}
+
+        while True:
+            biten_calismalari_kapat(db, son_mesaj)
+
             try:
                 olcum = kuyruk.get(timeout=0.2)
             except queue.Empty:
                 continue
 
-            sonuc = tespit.degerlendir(olcum)
+            son_mesaj[str(olcum["simulation_id"])] = time.monotonic()
+
+            try:
+                sonuc = tespit.degerlendir(olcum)
+            except ValueError as hata:
+                print(f"[AI HATA] Ölçüm atlandı: {hata}")
+                continue
 
             if sonuc["atlandi"]:
                 continue
+
+            if sonuc["eksik_olcum"]:
+                print(
+                    f"[AI UYARI] {sonuc['makine_id']}: {sonuc['eksik_olcum']} ölçüm eksik, "
+                    f"süre takibi yeniden başlatıldı."
+                )
 
             # DB tekrar denense bile ölçüm yeniden analiz edilmez.
             veritabanina_yaz(db, sonuc)
