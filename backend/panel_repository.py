@@ -181,6 +181,49 @@ class PanelRepository:
             cur.execute("UPDATE simulations SET ended_at = NOW(3) WHERE id = %s AND ended_at IS NULL",
                         (run_id,))
 
+    # Dışa aktarma
+
+    def export_rows(self, run_id: int, machine_id: Optional[int] = None):
+        """
+        Çalışmanın ölçümlerini simülasyon CSV'leriyle (normal_veriler.csv) aynı sütun
+        adlarıyla, zaman sırasına göre verir. Büyük çalışmalarda belleği doldurmamak için
+        satırlar parça parça okunur.
+        """
+        sql = """SELECT m.start_s, m.end_s, m.duration_s, mc.machine_code, mc.name, m.phase,
+                        m.status, m.power_kw, m.energy_kwh, m.completed_parts, m.work_s,
+                        m.idle_s, m.fault_label, m.seq, m.ts
+                 FROM measurements m JOIN machines mc ON mc.id = m.machine_id
+                 WHERE m.simulation_id = %s"""
+        params: tuple = (run_id,)
+        if machine_id is not None:
+            sql += " AND m.machine_id = %s"
+            params += (machine_id,)
+        sql += " ORDER BY m.end_s, m.machine_id, m.seq"
+        with get_cursor() as cur:
+            cur.execute(sql, params)
+            while True:
+                rows = cur.fetchmany(5000)
+                if not rows:
+                    break
+                for r in rows:
+                    yield {
+                        "baslangic_saniye": r["start_s"],
+                        "bitis_saniye": r["end_s"],
+                        "olcum_suresi_saniye": r["duration_s"],
+                        "makine_id": r["machine_code"],
+                        "makine_adi": r["name"],
+                        "faz": r["phase"],
+                        "durum": r["status"],
+                        "guc_kw": r["power_kw"],
+                        "toplam_enerji_kwh": r["energy_kwh"],
+                        "tamamlanan_parca": r["completed_parts"],
+                        "calisma_saniye": r["work_s"],
+                        "bosta_saniye": r["idle_s"],
+                        "ariza_etiketi": r["fault_label"],
+                        "sequence_no": r["seq"],
+                        "kayit_zamani": r["ts"].isoformat(timespec="milliseconds") if r["ts"] else None,
+                    }
+
     # Makineler ve ölçümler
 
     def machines(self) -> List[Dict]:

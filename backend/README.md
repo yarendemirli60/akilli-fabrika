@@ -62,6 +62,7 @@ Yanıtlardaki alan adları `veritabani/schema.sql` ile aynıdır. Veritabanına 
 | POST | `/api/runs/{id}/stop` | Kullanıcı durdurması, sonuçlar korunur (durum `user_stopped`) |
 | GET | `/api/scenarios` | Başlatılabilen senaryolar |
 | GET | `/api/control/status` | Simülasyon kontrol programı çalışıyor mu (Başlat düğmesi için) |
+| GET | `/api/runs/{id}/export?format=csv&machineId=` | Çalışmanın ölçümlerini dosya olarak indirir (`csv` ya da `json`) |
 
 Notlar:
 - "Çalışma" (run) = `simulations` tablosundaki bir simülasyon.
@@ -69,7 +70,8 @@ Notlar:
 - Uyarı türleri: `makine_durdu → unexpected_stop`, `veri_yok → no_data`, `uzun_bosta → long_idle`, `yuksek_guc → power_limit`, `yuksek_enerji_parca → energy_per_part_limit`; yapay zekâdan `guc_anomalisi` ve `yavas_uretim → ai_anomaly`, `uzun_bosta → long_idle`. `source` alanı `rule` ya da `ai`.
 - Yapay zekâ uyarılarını `ai/canli_analiz.py` yazar (mesajı `AI|` ile başlar); backend uyarı motoru bunlara dokunmaz. Bir çalışmadan 10 saniye veri gelmezse (çalışma durdurulduğunda ya da bittiğinde) yapay zekâ o çalışmanın açık uyarılarını kendisi kapatır.
 - Çalışma devam etmiyorsa (`completed`, `user_stopped`, `error`) snapshot'taki makine durumu `stopped` döner.
-- Yapay zekâ skoru veritabanına yazılmadığı için `ai.score` şimdilik `null`.
+- `ai.score`: açık bir yapay zekâ güç anomalisi uyarısı varsa, uyarıyı açan ölçümlerin 0–1 arası Isolation Forest anomali skoru (Liu vd., 2008; 1'e yaklaştıkça daha anormal). Skor olasılık değildir. Yapay zekâ skoru uyarı açıklamasına `(anomali skoru 0.78, eşik 0.72)` biçiminde yazar; ayrı bir tablo kullanılmaz. Açık uyarı yoksa `null`.
+- Dışa aktarılan CSV, simülasyon CSV'leriyle (`normal_veriler.csv`) aynı `;` ayraçlı sütunları taşır; sonuna `sequence_no` ve `kayit_zamani` eklenir. Bu yüzden `python mqtt/publisher.py --csv calisma_12.csv` ile tekrar oynatılabilir.
 - `/api/alerts` için `runId` verilirse `from`/`to` simülasyon saniyesidir, verilmezse ISO 8601 tarihtir.
 
 ## Panelden simülasyon başlatma / durdurma

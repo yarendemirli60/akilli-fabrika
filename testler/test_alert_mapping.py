@@ -28,3 +28,12 @@ def test_ai_message_parsing():
     assert mapping.description(closed) == "Güç tüketimi normal aralığın dışında."
     assert mapping.ai_simulation_code(closed) == "SIM-20261107-162000"
     assert mapping.description("Eco CNC durdu") == "Eco CNC durdu"
+
+
+def test_ai_score():
+    scored = ("AI|5f2c|Sim=SIM-20261107-162000 | Güç tüketimi normal aralığın dışında. "
+              "(anomali skoru 0.78, eşik 0.72)")
+    assert mapping.ai_score(mapping.description(scored)) == 0.78
+    assert mapping.ai_score(mapping.description(scored + " | Kapanma: x")) == 0.78
+    assert mapping.ai_score(mapping.description(AI_MSG)) is None     # eski uyarılarda skor yok
+    assert mapping.ai_score(None) is None

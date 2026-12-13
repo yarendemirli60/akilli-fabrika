@@ -27,6 +27,8 @@ AI_TYPE_MAP = {
 }
 
 _AI_MESSAGE = re.compile(r"^AI\|[^|]*\|Sim=(?P<sim>[^|]*?) \| ?(?P<text>.*)$", re.DOTALL)
+# Yapay zekâ güç anomalisi açıklamasına "(anomali skoru 0.78, eşik 0.72)" ekliyor
+_AI_SCORE = re.compile(r"anomali skoru (?P<score>\d+(?:[.,]\d+)?)")
 
 
 def is_ai_alert(message: Optional[str]) -> bool:
@@ -59,3 +61,14 @@ def description(message: Optional[str]) -> Optional[str]:
     # Yapay zekâ uyarıyı kapatırken sona "| Kapanma: <neden>" ekliyor;
     # kapanış bilgisi closedAt alanında olduğu için açıklamadan çıkarılır
     return text.split(" | Kapanma:")[0].strip()
+
+
+def ai_score(text: Optional[str]) -> Optional[float]:
+    """
+    Yapay zekâ uyarısındaki 0-1 arası Isolation Forest anomali skoru.
+    Olasılık değildir; 1'e yaklaştıkça ölçüm daha anormaldir. Skor yoksa None.
+    """
+    if not text:
+        return None
+    m = _AI_SCORE.search(text)
+    return float(m.group("score").replace(",", ".")) if m else None
