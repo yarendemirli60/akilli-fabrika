@@ -62,7 +62,8 @@ Backend hesaplanmış değerleri frontend'e döndürür.
 ## Durumlar
 Çalışma: running/completed/user_stopped/error.
 Makine: running/idle/stopped.
-Yapay zekâ: normal/anomaly/collecting. Skor olasılık yüzdesi değildir.
+Yapay zekâ: normal/anomaly/collecting. Skor olasılık yüzdesi değildir; 0–1 arası Isolation Forest anomali skorudur ve yalnızca açık bir güç anomalisi uyarısında dolu gelir.
+Dışa aktarma: GET /runs/{id}/export?format=csv|json&machineId= → ölçümler dosya olarak (Content-Disposition: attachment).
 Uyarı türleri: unexpected_stop/no_data/long_idle/power_limit/energy_per_part_limit/ai_anomaly.
 Uyarı: id,runId,machineId,type,description,source(rule/ai),startedAt,closedAt,status(active/closed).
 Aynı sorun için tek kalıcı ID korunur; açma ve kapama backend sorumluluğundadır.
