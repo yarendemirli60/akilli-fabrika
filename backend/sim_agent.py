@@ -15,6 +15,7 @@ publisher'ın mevcut seçeneklerini kullanır:
 import json
 import os
 import queue
+import signal
 import subprocess
 import sys
 import time
@@ -197,7 +198,14 @@ class SimulationAgent:
             self._finished()             # süreç kendiliğinden bitti (CSV sonu ya da hata)
             self.publish_status()
 
+    @staticmethod
+    def _sigterm(signum, frame):
+        # SIGTERM ile kapatılınca da Ctrl+C gibi davranılır; böylece finally bloğu
+        # çalışan simülasyonu durdurur ve arkada sahipsiz yayıncı kalmaz.
+        raise KeyboardInterrupt
+
     def run_forever(self):
+        signal.signal(signal.SIGTERM, self._sigterm)
         self.connect()
         try:
             while True:
