@@ -4,6 +4,9 @@
 -- Birden fazla kez calistirmak guvenlidir (IF NOT EXISTS).
 -- ============================================================
 
+-- Komut satirindan calistirilinca Turkce karakterlerin (Ç, ı, ...) bozulmamasi icin
+SET NAMES utf8mb4;
+
 CREATE DATABASE IF NOT EXISTS akilli_fabrika
   CHARACTER SET utf8mb4
   COLLATE utf8mb4_unicode_ci;

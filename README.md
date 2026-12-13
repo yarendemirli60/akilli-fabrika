@@ -237,7 +237,7 @@ $env:RUN_E2E=1; python -m pytest testler/test_e2e_panel.py -v
 | `kayit_normal` | Kayıtlı veri (normal) | `normal_veriler.csv` gerçek zamanlı |
 | `kayit_arizali` | Kayıtlı veri (arızalı) | `test_veriler.csv` gerçek zamanlı |
 
-> Paneldeki "Uzun boşta bekleme" senaryosu simülasyon tarafından henüz üretilemediği için API `422` döner.
+> "Uzun boşta bekleme" senaryosu simülasyon tarafından henüz üretilemediği için listede yoktur; bu adla başlatılmak istenirse API `422` döner.
 
 ## Sık karşılaşılan hatalar
 
