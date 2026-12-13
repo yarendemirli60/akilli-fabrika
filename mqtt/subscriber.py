@@ -57,7 +57,7 @@ INSERT INTO measurements
    phase, status, power_kw, energy_kwh, completed_parts, work_s, idle_s, fault_label)
 VALUES
   (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-ON DUPLICATE KEY UPDATE id = id
+ON DUPLICATE KEY UPDATE seq = seq
 """
 
 istatistik = {"kaydedilen": 0, "tekrar": 0, "reddedilen": 0}
