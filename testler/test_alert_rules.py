@@ -87,7 +87,32 @@ def test_short_idle_ok():
 
 
 # --- yuksek_enerji_parca ---
+def test_expected_energy_per_part_matches_spec():
+    # (P_boşta * 45 s + (P_boşta + P_c/η) * t_kesme) / 3600
+    assert abs(config.expected_energy_per_part_kwh("M1") - 1.7155) < 1e-3
+    assert abs(config.expected_energy_per_part_kwh("M2") - 1.2268) < 1e-3
+    assert abs(config.expected_energy_per_part_kwh("M3") - 0.8202) < 1e-3
+
+
+def test_energy_limit_between_normal_and_faulty_part():
+    # Normal parça sınırın altında, tek kesme fazı arızalı parça üstünde kalmalı
+    # (test_veriler.csv'de ölçülen parça enerjileri: M1 1.995, M2 1.450, M3 0.937 kWh)
+    for code, faulty in (("M1", 1.995), ("M2", 1.450), ("M3", 0.937)):
+        limit = config.energy_per_part_limit_kwh(code)
+        assert config.expected_energy_per_part_kwh(code) < limit < faulty
+
+
 def test_energy_per_part():
-    assert rules.check_energy_per_part(M1, 1.5) is not None
-    assert rules.check_energy_per_part(M1, 1.0) is None
-    assert rules.check_energy_per_part(M1, None) is None
+    limit = config.energy_per_part_limit_kwh("M1")
+    alert = rules.check_energy_per_part(M1, limit + 0.01)
+    assert alert is not None and alert.alert_type == "yuksek_enerji_parca"
+    assert rules.check_energy_per_part(M1, 1.7155) is None   # arızasız parça
+    assert rules.check_energy_per_part(M1, None) is None     # henüz parça yok
+
+
+def test_last_part_energy():
+    assert rules.last_part_energy_kwh({}) is None
+    assert rules.last_part_energy_kwh({0: 0.001}) is None              # parça tamamlanmadı
+    assert rules.last_part_energy_kwh({0: 0.001, 1: 1.70}) == 1.70     # ilk parça: E(1) - 0
+    assert abs(rules.last_part_energy_kwh({2: 3.42, 3: 5.41}) - 1.99) < 1e-9
+    assert rules.last_part_energy_kwh({3: 5.41}) is None               # önceki parça kaydı yok

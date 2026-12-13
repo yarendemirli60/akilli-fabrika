@@ -175,3 +175,46 @@ def test_manual_resolve(seeded):
     assert r.status_code == 200
     assert r.json()["resolved_at"] is not None
     assert client.post("/alerts/999999999/resolve").status_code == 404
+
+
+def test_energy_at_parts_sql():
+    """
+    Parça başı enerji sorgusu gerçek MySQL'de doğru değerleri buluyor mu?
+    M3 için 3 parçalık kısa bir seri eklenir (1 saat önceye tarihli, sonunda silinir):
+    parçaların tamamlandığı andaki enerji 0.82, 1.64 ve 2.70 kWh.
+    """
+    from backend.alerts import rules
+    from backend.repository import MySQLRepository
+
+    code = "PYTEST-ENERJI"
+    with get_cursor() as cur:
+        cur.execute("SELECT id FROM simulations WHERE simulation_code = %s", (code,))
+        old = cur.fetchone()
+        if old:
+            cur.execute("DELETE FROM measurements WHERE simulation_id = %s", (old["id"],))
+            cur.execute("DELETE FROM simulations WHERE id = %s", (old["id"],))
+        cur.execute("SELECT id FROM machines WHERE machine_code = 'M3'")
+        machine_id = cur.fetchone()["id"]
+        cur.execute("INSERT INTO simulations (simulation_code, scenario, started_at) "
+                    "VALUES (%s, 'test', NOW(3))", (code,))
+        sim_id = cur.lastrowid
+    try:
+        t0 = datetime.now() - timedelta(hours=1)
+        # (enerji, tamamlanan parça): her parça sayısında enerji artmaya devam ediyor
+        series = [(0.10, 0), (0.50, 0), (0.82, 1), (1.20, 1), (1.64, 2), (2.10, 2),
+                  (2.70, 3), (2.75, 3)]
+        rows = [(sim_id, machine_id, seq, t0 + timedelta(seconds=seq), 1.0, "bitis_bosta",
+                 "idle", 4.2, e, k, 0) for seq, (e, k) in enumerate(series, start=1)]
+        with get_cursor() as cur:
+            cur.executemany(
+                "INSERT INTO measurements (simulation_id, machine_id, seq, ts, duration_s, phase, "
+                "status, power_kw, energy_kwh, completed_parts, fault_label) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)", rows)
+
+        energy = MySQLRepository().energy_at_parts(machine_id, sim_id)
+        assert energy == {2: pytest.approx(1.64), 3: pytest.approx(2.70)}
+        assert rules.last_part_energy_kwh(energy) == pytest.approx(1.06)
+    finally:
+        with get_cursor() as cur:
+            cur.execute("DELETE FROM measurements WHERE simulation_id = %s", (sim_id,))
+            cur.execute("DELETE FROM simulations WHERE id = %s", (sim_id,))

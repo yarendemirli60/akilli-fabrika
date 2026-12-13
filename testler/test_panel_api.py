@@ -58,6 +58,8 @@ def test_power_limit_marks_only_cutting_points():
     assert marks_point("power_limit", bucket_working=True) is True
     assert marks_point("power_limit", bucket_working=False) is False   # boşta noktası
     assert marks_point("ai_anomaly", bucket_working=False) is True     # yapay zekâ kararı olduğu gibi
+    # parça başı enerji uyarısı bütün parçaya ait, tek tek noktaları işaretlemez
+    assert marks_point("energy_per_part_limit", bucket_working=True) is False
 
 
 def test_counter_delta_edge_cases():

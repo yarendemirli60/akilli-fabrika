@@ -39,7 +39,8 @@ def preview_alerts(machine_id: int, repo=Depends(get_repository)):
         raise HTTPException(status_code=404, detail="Makine bulunamadı")
     measurements = repo.get_measurements(machine_id=machine_id, limit=engine.RULE_WINDOW)
     now = repo.now()
-    alerts = rules.evaluate_all(machine, measurements, now)
+    alerts = engine.evaluate_machine(machine, measurements, now,
+                                     engine.last_part_energy(repo, machine, measurements))
     for a in alerts:
         a.created_at = now
     return alerts

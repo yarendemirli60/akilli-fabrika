@@ -87,6 +87,7 @@ Panel ─POST /api/runs─► API ─MQTT komutu─► sim_agent ─► mqtt/pub
 1. `python mqtt/subscriber.py`
 2. `python -m backend.sim_agent`
 3. `uvicorn backend.main:app --reload`
+4. (yapay zekâ uyarıları için) `python ai/canli_analiz.py`
 
 Panelden ya da `/docs` sayfasından `POST /api/runs` ile başlatılır; publisher'ı elle çalıştırmaya gerek yoktur.
 
@@ -110,7 +111,7 @@ Panelden ya da `/docs` sayfasından `POST /api/runs` ile başlatılır; publishe
 | `veri_yok` | warning | 10 saniyeden uzun süre ölçüm gelmemesi |
 | `yuksek_guc` | warning | Son 10 ölçümün ortalaması > P_boşta + P_c/η + 3σ |
 | `uzun_bosta` | info | 60 saniyeden uzun kesintisiz boşta kalma |
-| `yuksek_enerji_parca` | warning | Parça başı enerji, makineye özel sınırı aşarsa |
+| `yuksek_enerji_parca` | warning | Son tamamlanan parçanın enerjisi > beklenen parça enerjisi × 1.10 |
 
 Yüksek güç eşikleri (şartname Tablo 1 ve 2):
 
@@ -120,7 +121,19 @@ Yüksek güç eşikleri (şartname Tablo 1 ve 2):
 | M2 – Eco CNC | 13.90 kW | 14.29 kW |
 | M3 – Çift Aynalı CNC | 17.60 kW | 18.65 kW |
 
-Eşikler ve süreler `backend/config.py` içinden değiştirilebilir.
+Parça başı enerji sınırları (şartname Tablo 1, 2 ve 3):
+
+Beklenen parça enerjisi = (P_boşta × 45 s + (P_boşta + P_c/η) × t_kesme) / 3600. Burada 45 s üç boşta fazının toplamı, t_kesme iki kesme fazının toplamıdır (M1 ve M2'de 314.16 s, M3'te 157.08 s). Sınır, bu değerin %10 fazlasıdır. Aşınmış takımla tek bir kesme fazı bile parça enerjisini %14–18 artırdığı için %10 tolerans normal parçaları geçirir, arızalı parçaları yakalar.
+
+| Makine | Beklenen parça enerjisi | Uyarı sınırı | test_veriler.csv'de arızalı parça |
+|---|---|---|---|
+| M1 – 15 Yıllık Torna | 1.716 kWh | 1.887 kWh | 1.995 kWh |
+| M2 – Eco CNC | 1.227 kWh | 1.349 kWh | 1.450 kWh |
+| M3 – Çift Aynalı CNC | 0.820 kWh | 0.902 kWh | 0.937 kWh |
+
+Bir parçanın enerjisi, parçanın tamamlandığı andaki enerji sayacından bir önceki parçanınki çıkarılarak bulunur (ilk parçada çalışmanın başı 0 kWh'tir). Bir parça M1 ve M2'de yaklaşık 6 dakika sürdüğü için bu hesap kural penceresindeki ölçümlerden değil, doğrudan `measurements` tablosundan yapılır (`MySQLRepository.energy_at_parts`). Uyarı, parçanın tamamlandığı turda oluşur; sınırın altında kalan yeni bir parça tamamlandığında kapanır. Parça başı enerji uyarısı bütün parçaya ait olduğu için panelde güç grafiğindeki noktaları işaretlemez.
+
+Eşikler, tolerans ve süreler `backend/config.py` içinden değiştirilebilir.
 
 ## Uyarı motoru
 
@@ -129,6 +142,12 @@ API açıkken arka planda her 2 saniyede bir bütün makineler için kurallar ç
 - Kural tetiklendi, açık kaydı yok → yeni uyarı eklenir
 - Kural hâlâ tetikleniyor → aynı uyarı tekrar yazılmaz
 - Kural artık tetiklenmiyor → uyarının `resolved_at` alanı doldurulur (normale dönüş)
+
+Ek kurallar:
+- Kurallar her makinenin yalnızca son çalışmasındaki ölçümlerle çalışır; önceki çalışmanın ölçümleri karışmaz.
+- `yuksek_guc` uyarısı ancak ortalamaya giren son 10 ölçümün hepsi kesim (`working`) sırasındaysa kapanır; boşta fazındaki düşük güç uyarıyı yanlışlıkla kapatmaz.
+- `yuksek_enerji_parca` uyarısı ancak yeni bir parçanın enerjisi hesaplanabildiğinde kapanır.
+- Çalışma bittiğinde ya da kullanıcı durdurduğunda açık kural uyarıları kapatılır (yukarıdaki "duruma göre uyarı bastırma").
 
 Oluşan ve kapanan uyarılar uvicorn terminalinde `[UYARI]` satırlarıyla görünür.
 
