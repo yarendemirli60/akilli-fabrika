@@ -212,6 +212,30 @@ agent_test = pytest.mark.skipif(
 
 
 @agent_test
+def _drop_subscriber_session():
+    """
+    Subscriber kalıcı MQTT oturumu (clean_session=False) kullanıyor: kapalıyken gelen
+    QoS 1 mesajları Mosquitto onun için saklıyor. Bu testteki deneme publisher'ının
+    mesajları da saklanırsa subscriber sonradan açıldığında eski deneme verisini
+    veritabanına yazar ve panelde hayalet bir çalışma görünür. Aynı istemci kimliğiyle
+    clean_session=True bağlanıp ayrılmak bu saklanan oturumu siler.
+    """
+    import os
+    import paho.mqtt.client as mqtt
+
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2,
+                         client_id="akilli-fabrika-subscriber", clean_session=True)
+    try:
+        client.connect(os.getenv("MQTT_HOST", "localhost"), int(os.getenv("MQTT_PORT", "1883")), 10)
+        client.loop_start()
+        time.sleep(0.5)
+    except OSError:
+        return
+    finally:
+        client.loop_stop()
+        client.disconnect()
+
+
 def test_agent_with_real_publisher():
     import threading
     from backend.sim_agent import SimulationAgent
@@ -269,6 +293,7 @@ def test_agent_with_real_publisher():
             agent.process.kill()
         agent.client.loop_stop()
         agent.client.disconnect()
+        _drop_subscriber_session()
         # Subscriber açıksa publisher'ın gönderdiği deneme verisi veritabanına yazılmış olabilir
         if max_alert is not None:
             time.sleep(2)                                # kuyruktaki kayıtlar yazılsın

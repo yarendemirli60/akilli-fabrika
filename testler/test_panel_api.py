@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 
 from backend.database import DB_CONFIG, get_cursor
 from backend.main import app
-from backend.panel_repository import counter_delta, marks_point, run_status, stopped_seconds
+from backend.panel_repository import STATUS_MAP, counter_delta, marks_point, run_status, stopped_seconds
 
 T = datetime(2026, 11, 7, 12, 0, 0)
 
@@ -163,7 +163,9 @@ def test_snapshot(run):
     snap = r.json()
     assert len(snap["machines"]) == 3
     m1 = next(m for m in snap["machines"] if m["id"] == run["m1"])
-    assert m1["status"] == "running"              # working -> running
+    # Çalışma 2 saat önce bitti: son ölçüm "working" olsa da makine artık çalışmıyor
+    assert m1["status"] == "stopped"
+    assert STATUS_MAP["working"] == "running"     # devam eden çalışmada working -> running
     assert m1["powerKw"] == 10.0
     assert m1["productionCount"] == 1
     assert m1["energyKwh"] == pytest.approx(10 * 20 / 3600, abs=1e-6)
