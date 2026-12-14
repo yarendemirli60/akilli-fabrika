@@ -16,7 +16,9 @@ Chart.js yerel vendor klasöründedir. api-client.js önceki istemci yardımcı 
 - Yapay zekâ rozeti doğrudan ai.result alanını gösterir. Backend açık anomali için skor gönderirse rozet üzerinde gösterilir; skor yoksa yalnızca Olağandışı yazılır. Skor arıza olasılığı yüzdesi değildir. Analiz zamanı arayüzde gösterilmez.
 - normal → Normal; anomaly → Olağandışı; yalnızca açık collecting sonucu → Analiz için veri birikiyor. Boş analiz zamanı normal sonucunu değiştirmez.
 - Karşılaştırmadaki stoppedSeconds alanı dakika olarak duruş grafiğine ve tabloya aktarılır. Eksik alan sıfır kabul edilmez.
-- Gerçek MySQL/MQTT/AI zinciri bu bilgisayarda çalıştırılmadı. Gerçek veriyle uçtan uca deneme ve rapor ekran görüntüsü ekip ortamında alınmalıdır.
+- Gerçek MySQL, MQTT, subscriber, sim_agent, yapay zekâ ve API birlikte çalıştırılarak panel tarayıcıda doğrulandı. Başlat/durdur, canlı ölçümler ve grafikler, makine detayı, karşılaştırma, uyarılar, geçmiş çalışma seçimi ve CSV indirme akışları kontrol edildi; tarayıcı hata kayıtlarında hata görülmedi.
+- Backend testlerinde ilk çalıştırmada 89 test geçti, uçtan uca 2 test atlandı. Ardından bu 2 test ayrıca etkinleştirilerek çalıştırıldı ve geçti: toplam 91 farklı test başarılı oldu.
+- Yerel Windows doğrulamasında MQTT broker olarak AMQTT kullanıldı. Bu kontrol, Mosquitto ile temiz kurulum testinin veya uzun süreli yapay zekâ yanlış alarm değerlendirmesinin yerine geçmez. Teslim öncesinde ekipten başka birinin Windows bilgisayarında README adımlarıyla temiz kurulum yapılmalıdır.
 - Otomatik frontend kontrolü: API ile açılış, otomatik POST olmaması, bağlantı hatasında ölçüm koruma ve geçmiş çalışma kimliği.
 
 Yapay zekâ yanlış alarmlarını panel düzeltmez veya gizlemez. Uyarı açma/kapama ve eşik düzenlemesi AI tarafındadır.
