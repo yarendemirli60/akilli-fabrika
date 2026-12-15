@@ -174,21 +174,32 @@ class Veritabani:
                 print(f"[DB] Satir reddedildi (seq={k['seq']}): {hata}")
 
 
+# Sunucuya ulasilamadigini gosteren istemci hata kodlari. Bazi surucu surumleri
+# bunlari (ornegin 2003) OperationalError yerine DatabaseError olarak firlatiyor.
+BAGLANTI_HATA_KODLARI = {2002, 2003, 2006, 2013, 2055}
+
+
+def baglanti_hatasi_mi(hata):
+    return (isinstance(hata, (mysql.connector.OperationalError, mysql.connector.InterfaceError))
+            or getattr(hata, "errno", None) in BAGLANTI_HATA_KODLARI)
+
+
 def paketi_yaz(db, paket):
     """Basarili olursa [] doner; baglanti sorunu varsa paketi geri verir (tekrar denenecek)."""
     try:
         db.hazirla()
         db.toplu_yaz(paket)
         return []
-    except (mysql.connector.OperationalError, mysql.connector.InterfaceError) as hata:
-        print(f"[DB] Baglanti sorunu: {hata}. 2 sn sonra tekrar denenecek...")
-        time.sleep(2)
-        return paket
     except mysql.connector.Error as hata:
+        if baglanti_hatasi_mi(hata):
+            print(f"[DB] Baglanti sorunu: {hata}. 2 sn sonra tekrar denenecek...")
+            db.baglanti = None  # bir sonraki denemede baglanti sifirdan kurulur
+            time.sleep(2)
+            return paket
         print(f"[DB] Toplu yazma hatasi: {hata}. Satir satir deneniyor...")
         try:
             db.baglanti.rollback()
-        except mysql.connector.Error:
+        except Exception:
             pass
         db.tek_tek_yaz(paket)
         return []
