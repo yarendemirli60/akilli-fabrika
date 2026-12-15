@@ -101,7 +101,7 @@ def kontrol_et(baglanti, kod=None):
     rapor.ekle("BILGI", "Toplam simulasyon", tek_sayi(cur, "SELECT COUNT(*) FROM simulations"))
     rapor.ekle("BILGI", "Toplam uyari", tek_sayi(cur, "SELECT COUNT(*) FROM alerts"))
     if kod:
-        rapor.ekle("BILGI", f"Filtre (kod)", kod)
+        rapor.ekle("BILGI", "Filtre (kod)", kod)
 
     # 1) Yetim kayitlar (FK ihlali)
     rapor.ekle(
