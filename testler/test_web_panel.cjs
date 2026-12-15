@@ -35,3 +35,35 @@ assert.equal(scenarioSelect.disabled, true, 'Pending command must lock the scena
 render('completed');
 assert.equal(scenarioSelect.disabled, false, 'Completed command must unlock the scenario selector');
 console.log('PASS: scenario selector locks during simulation and commands, then unlocks');
+async function checkAlertScope() {
+  const requests = [];
+  context.fetch = async (url) => {
+    requests.push(url);
+    const pathname = new URL(url).pathname;
+    let data = [];
+    if (pathname.endsWith('/runs/current')) data = null;
+    else if (pathname.endsWith('/runs')) data = [{runId:'25', status:'user_stopped'}];
+    else if (pathname.endsWith('/snapshot')) data = {runId:'25',status:'user_stopped',machines:[],elapsedSeconds:50};
+    else if (pathname.endsWith('/control/status')) data = {agentOnline:true};
+    return {ok:true,json:async()=>data};
+  };
+  vm.runInContext("loading=false;page=1;historyId='25';rf='23';mf='2';tf='unexpected_stop'",context);
+  await vm.runInContext('refresh()',context);
+  let query = new URL(requests.find(url=>url.includes('/alerts?'))).searchParams;
+  assert.equal(query.get('runId'),'25','Machine detail must use its displayed run');
+  assert.equal(query.has('machineId'),false,'Alert center machine filter must not hide detail alerts');
+  assert.equal(query.has('type'),false,'Alert center type filter must not hide detail alerts');
+  requests.length=0;
+  vm.runInContext('page=3',context);
+  await vm.runInContext('refresh()',context);
+  query=new URL(requests.find(url=>url.includes('/alerts?'))).searchParams;
+  assert.equal(query.get('runId'),'25','Historical run must take priority over an old alert filter');
+  assert.equal(query.get('machineId'),'2');
+  requests.length=0;
+  vm.runInContext('historyId=null',context);
+  await vm.runInContext('refresh()',context);
+  query=new URL(requests.find(url=>url.includes('/alerts?'))).searchParams;
+  assert.equal(query.get('runId'),'23','Live alert center must still allow filtering by run');
+  console.log('PASS: detail alert isolation, historical run priority and alert center filters');
+}
+checkAlertScope().catch(error=>{console.error(error);process.exitCode=1;});
